@@ -1,22 +1,35 @@
 // FieldCare service worker: app shell works offline, never stale after a deploy.
 //
-// The cache name is versioned. Bump CACHE_VERSION when the shell changes.
-// On activation, every older cache is deleted.
+// The two placeholders below are filled in at build time by the plugin in
+// vite.config.js: BUILD_ASSETS is the hashed JS and CSS Vite emitted, and
+// CACHE_VERSION is derived from those filenames. Precaching the bundle on
+// install is what makes one online visit enough for offline use. Before
+// this, only index, manifest and favicon were precached, and the bundle
+// was cached only if a later fetch passed through the worker, so going
+// offline after a first visit could give a blank page.
+// On activation, every older cache is deleted, so a new deploy replaces
+// the old shell instead of serving it forever.
 // Navigation (index.html) is network-first, so a deploy is picked up at
 // once. The JS and CSS bundles have hashed filenames from Vite, so a new
 // deploy means a new filename, and caching them is safe: the fresh
 // index.html always points at the fresh bundle.
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = /* __CACHE_VERSION__ */ "dev";
 const CACHE_NAME = "fieldcare-" + CACHE_VERSION;
-const SHELL_URLS = ["/index.html", "/manifest.json", "/favicon.svg"];
+const BUILD_ASSETS = /* __PRECACHE_ASSETS__ */ [];
+const SHELL_URLS = ["/index.html", "/manifest.json", "/favicon.svg", ...BUILD_ASSETS];
+const OPTIONAL_URLS = ["/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_URLS))
-      .then(() => self.skipWaiting())
-      .catch(() => {})
+    caches.open(CACHE_NAME).then(async (cache) => {
+      // The shell and bundle are all or nothing. If any of them cannot be
+      // fetched, install fails and the browser retries on a later visit,
+      // rather than leaving a half cached shell that loads blank offline.
+      await cache.addAll(SHELL_URLS);
+      // Icons are best effort. A missing icon must not block the app shell.
+      await Promise.allSettled(OPTIONAL_URLS.map((url) => cache.add(url)));
+      await self.skipWaiting();
+    })
   );
 });
 
