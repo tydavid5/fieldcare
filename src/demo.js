@@ -4,6 +4,21 @@
 // it produces is labelled as a demo simulation in the UI. It is not a
 // diagnosis and it does not replace the health worker's judgement.
 
+// "Fit" only counts as a convulsion in convulsion phrasing. Ordinary
+// wording such as "fit and healthy", "the shoe fits well" or "a fit of
+// coughing" must not escalate, while "had a fit", "has fits", a bare list
+// item such as "fever, fits" and "fits at night" still do.
+const FIT_TESTS = [
+  /\b(?:had|has|having|have|gets?|getting|went into|goes into) (?:a |an |another |repeated |frequent |epileptic |convulsive )?fits?\b/,
+  /\b(?:epileptic|convulsive|repeated|frequent|recurrent) fits?\b/,
+  /\ba fit\b(?!\s+of\s+(?:coughing|laughter|anger|rage|giggling|crying)\b)/,
+  /\bthe fit (?:lasted|started|began|stopped|ended)\b/,
+  /\bfits? lasted\b/,
+  /\bfits? (?:yesterday|today|tonight|last night|this morning|at night|at school|at home|repeatedly|again)\b/,
+  /(?:^|[,;:])\s*fits?\s*(?=[,;.]|$)/,
+  /\band fits\b(?!\s+(?:well|in|into|the|on|under|over)\b)/,
+];
+
 const RED_FLAGS = [
   {
     id: "breathing",
@@ -26,7 +41,7 @@ const RED_FLAGS = [
   {
     id: "convulsion",
     label: "Convulsions or fits",
-    tests: [/\bconvulsion/, /\bseizure\b/, /\bfit\b/, /\bfits\b/],
+    tests: [/\bconvulsion/, /\bseizures?\b/, ...FIT_TESTS],
   },
   {
     id: "unconscious",
@@ -73,41 +88,102 @@ const RED_FLAGS = [
   },
 ];
 
-// Phrases where "no" means the symptom is absent. These are removed before
-// matching, so "no fever" does not count as a fever. Phrases where absence
-// itself is a danger sign, such as "no urine" or "no tears", are not in this
-// list, because for those the absence is the finding.
-const NEGATED_PHRASES = [
-  "no fever",
-  "no cough",
-  "no diarrhoea",
-  "no diarrhea",
-  "no vomiting",
-  "no rash",
-  "no headache",
-  "no sore throat",
-  "no runny nose",
-  "no pain",
-  "no chills",
-  "no sweating",
-  "no bleeding",
-  "no chest pain",
-  "no difficulty breathing",
-  "no fast breathing",
-  "no stiff neck",
-  "no fits",
-  "no seizure",
-  "no convulsion",
-  "not bleeding",
-  "not vomiting",
+// Negated symptoms are removed before matching, so "no fever", "denies
+// chest pain" and "not pregnant" do not count as the finding they negate.
+// Only the symptom the negation actually governs is removed: the cue must
+// sit right before it, with at most filler words such as "any", "sign of"
+// or "having" in between, and an "or" or "nor" list after it. A negation
+// in an earlier clause never suppresses a later real symptom, and double
+// negation such as "not without chest pain" is left alone so it still
+// escalates. Symptoms where absence itself is the danger sign, such as
+// "no urine", "no tears", "not feeding" or "cannot breathe", are not in
+// this list, because for those the absence is the finding.
+const NEGATABLE_SYMPTOMS = [
+  "difficulty breathing",
+  "struggling to breathe",
+  "fast breathing",
+  "short of breath",
+  "bleeding that will not stop",
+  "bleeding heavily",
+  "bleeding a lot",
+  "vomiting blood",
+  "coughing blood",
+  "blood loss",
+  "chest pain",
+  "blurred vision",
+  "sore throat",
+  "runny nose",
+  "very dry mouth",
+  "dry mouth",
+  "sunken eyes",
+  "stiff neck",
+  "convulsions",
+  "convulsion",
+  "seizures",
+  "seizure",
+  "unconscious",
+  "collapsed",
+  "collapse",
+  "gasping",
+  "pregnant",
+  "headache",
+  "diarrhoea",
+  "diarrhea",
+  "vomiting",
+  "bleeding",
+  "swelling",
+  "swollen",
+  "sweating",
+  "chills",
+  "fever",
+  "cough",
+  "rash",
+  "pain",
+  "fits",
+  "fit",
 ];
 
+const NEGATION_CUES =
+  "(?:denies|denied|deny|denying|no|not|never|without|isn't|is not|aren't|are not|wasn't|was not|weren't|were not|doesn't have|does not have|didn't have|did not have|hasn't had|has not had|haven't had|have not had|free of|free from|negative for|absence of)";
+const NEGATION_FILLER =
+  "(?:\\s+(?:any|a|an|the|currently|being|having|had|sign|signs|evidence|history|of|reported|apparent|known))*";
+const SYMPTOM_ALTERNATION = NEGATABLE_SYMPTOMS.map((s) => s.replace(/ /g, "\\s+")).join("|");
+
+// A negation cue right before the symptom, plus any "or" or "nor" list
+// that follows it, for example "denies chest pain or difficulty breathing".
+const NEGATED_BEFORE = new RegExp(
+  "\\b" + NEGATION_CUES + NEGATION_FILLER + "\\s+(?:" + SYMPTOM_ALTERNATION + ")\\b" +
+    "(?:\\s*,?\\s+(?:or|nor)\\s+(?:the\\s+)?(?:" + SYMPTOM_ALTERNATION + ")\\b)*",
+  "g"
+);
+// The same with a colon, only after a denial verb: "denies: chest pain".
+const NEGATED_AFTER_DENIAL_COLON = new RegExp(
+  "\\b(?:denies|denied|deny|denying)\\s*:\\s*(?:" + SYMPTOM_ALTERNATION + ")\\b",
+  "g"
+);
+// Negation written after the symptom: "chest pain absent", "fever: none".
+const NEGATED_AFTER = new RegExp(
+  "\\b(?:" + SYMPTOM_ALTERNATION + ")(?:\\s*[:\\-]\\s*|\\s+)" +
+    "(?:absent|denied|not present|not reported|ruled out)\\b",
+  "g"
+);
+const NEGATED_AFTER_NONE = new RegExp(
+  "\\b(?:" + SYMPTOM_ALTERNATION + ")(?:\\s*[:\\-]\\s*|\\s+)(?:none|negative)\\s*(?=[,;.]|$)",
+  "g"
+);
+const DOUBLE_NEGATION_BEFORE = /\b(?:not|no|never|without|isn't|aren't|wasn't|weren't|denies|denied)\s*$/;
+
 function stripNegations(text) {
-  let cleaned = text;
-  for (let i = 0; i < NEGATED_PHRASES.length; i += 1) {
-    cleaned = cleaned.split(NEGATED_PHRASES[i]).join(" ");
-  }
-  return cleaned;
+  const removeUnlessDoubleNegated = (match, offset, whole) => {
+    const before = whole.slice(Math.max(0, offset - 24), offset);
+    return DOUBLE_NEGATION_BEFORE.test(before) ? match : " ";
+  };
+  return text
+    .replace(/\bnon[-\s]?pregnant\b/g, " ")
+    .replace(NEGATED_AFTER_DENIAL_COLON, removeUnlessDoubleNegated)
+    .replace(NEGATED_BEFORE, removeUnlessDoubleNegated)
+    .replace(NEGATED_AFTER, " ")
+    .replace(NEGATED_AFTER_NONE, " ");
 }
 
 function has(text, re) {
@@ -133,8 +209,8 @@ function findRedFlags(text) {
       /\bheadache\b/.test(text) ||
       /\bblurred vision\b/.test(text) ||
       /\bbleeding\b/.test(text) ||
-      /\bfit\b/.test(text) ||
-      /\bseizure\b/.test(text) ||
+      FIT_TESTS.some((re) => re.test(text)) ||
+      /\bseizures?\b/.test(text) ||
       /\bconvulsion/.test(text))
   ) {
     found.push("Danger signs in pregnancy: swelling with headache, blurred vision, bleeding, or fits");
